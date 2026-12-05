@@ -15,6 +15,8 @@ public sealed class PdfViewer : Grid
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly StackPanel _stack = new() { Spacing = Ui.D("PaperMargin"), Margin = new Thickness(Ui.D("PaperMargin")) };
     private readonly List<(Grid Host, Image Image, Canvas Marker)> _pages = [];
+    private (int Page, SelectionRect Bounds)? _navigationTarget;
+    private Border? _navigationMarker;
     private readonly Dictionary<int, int> _renderedWidths = [];
     private readonly SemaphoreSlim _renderGate = new(1);
     private readonly DispatcherTimer _navigationFlash = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -62,7 +64,7 @@ public sealed class PdfViewer : Grid
     }
     public PdfViewer()
     {
-        _navigationFlash.Tick += (_, _) => { _navigationFlash.Stop(); foreach (var page in _pages) page.Marker.Children.Clear(); };
+        _navigationFlash.Tick += (_, _) => ClearNavigationMark();
         Background = Ui.Brush(this, "LayerFillColorDefaultBrush"); ActualThemeChanged += (_, _) => Background = Ui.Brush(this, "LayerFillColorDefaultBrush");
         _scroll.Content = _stack; Children.Add(_scroll);
         _scroll.ViewChanged += (_, _) => { ViewMetricsChanged?.Invoke(); PageChanged?.Invoke(CurrentPage, _pages.Count); ScheduleRender(); };
@@ -73,6 +75,7 @@ public sealed class PdfViewer : Grid
         var generation = ++_generation;
         var document = await Task.Run(() => new PdfDocument(bytes));
         if (generation != _generation || isCurrent?.Invoke() == false) { await Task.Run(document.Dispose); return; }
+        ClearNavigationMark();
         _render.Cancel(); _render.Dispose(); _render = new();
         var old = _document; _document = document; _selection = null;
         if (old != null) _ = Task.Run(old.Dispose);
@@ -110,6 +113,7 @@ public sealed class PdfViewer : Grid
         if (_fitPage) width = Math.Min(width, Math.Max(Ui.D("MinimumPaperWidth"), ActualHeight - 2 * PaperInset) * _document.Pages[0].Width / _document.Pages[0].Height);
         for (var i = 0; i < _pages.Count; i++)
         { var size = _document.Pages[i]; _pages[i].Host.Width = width; _pages[i].Host.Height = width * size.Height / size.Width; _pages[i].Marker.Children.Clear(); }
+        DrawNavigationMark();
         ViewMetricsChanged?.Invoke();
         _scroll.HorizontalScrollBarVisibility = _zoom > 1 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
     }
@@ -146,21 +150,68 @@ public sealed class PdfViewer : Grid
         }
         catch (OperationCanceledException) { } catch (ObjectDisposedException) { } catch (Exception error) { Error?.Invoke(error.Message); }
     }
-    public void GoTo(PdfPoint point)
+    public void GoTo(PdfPoint point) => ShowDestination(point, null);
+
+    public async Task GoToSourceAsync(PdfPoint point, CancellationToken token)
     {
-        var index = point.Page - 1; if (_document == null || index < 0 || index >= _pages.Count) return;
+        var document = _document;
+        var index = point.Page - 1;
+        if (document == null || index < 0 || index >= document.Pages.Count) return;
+        var bounds = await Task.Run(() => document.GlyphBounds(index, point.X, point.Y, token), token);
+        if (!token.IsCancellationRequested && ReferenceEquals(document, _document))
+            ShowDestination(point, bounds);
+    }
+
+    private void ShowDestination(PdfPoint point, SelectionRect? bounds)
+    {
+        var index = point.Page - 1;
+        if (_document == null || index < 0 || index >= _pages.Count) return;
         var scale = _pages[index].Host.Width / _document.Pages[index].Width;
         var y = PaperInset + _pages.Take(index).Sum(p => p.Host.Height + PaperInset) + point.Y * scale;
-        _scroll.ChangeView(null, Math.Max(0, y - 100), null, true);
-        Mark(index, point.X - 8 / scale, point.Y - 20 / scale, 80 / scale, 32 / scale);
-        _navigationFlash.Stop(); _navigationFlash.Start();
+        var target = bounds ?? new SelectionRect(point.X - 3, point.Y - 7, 6, 9);
+        ClearNavigationMark();
+        _navigationTarget = (index, target);
+        DrawNavigationMark();
+        _scroll.ChangeView(Math.Max(0, target.Left * scale + PaperInset - _scroll.ViewportWidth / 2),
+            Math.Max(0, y - _scroll.ViewportHeight / 3), null, true);
+        _navigationFlash.Start();
         ScheduleRender();
+    }
+
+    private void DrawNavigationMark()
+    {
+        if (_navigationTarget is not { } target) return;
+        var page = _pages[target.Page];
+        var scale = page.Host.Width / _document!.Pages[target.Page].Width;
+        var accent = Ui.Brush(this, "AccentFillColorDefaultBrush");
+        if (_navigationMarker != null) page.Marker.Children.Remove(_navigationMarker);
+        var bounds = target.Bounds;
+        _navigationMarker = new Border
+        {
+            BorderBrush = accent,
+            BorderThickness = new Thickness(2),
+            CornerRadius = Ui.Radius("ControlCornerRadius"),
+            Child = new Rectangle { Fill = accent, Opacity = 0.32 },
+            Width = Math.Max(9, bounds.Width * scale + 4),
+            Height = Math.Max(13, bounds.Height * scale + 4)
+        };
+        Canvas.SetLeft(_navigationMarker, (bounds.Left + bounds.Width / 2) * scale - _navigationMarker.Width / 2);
+        Canvas.SetTop(_navigationMarker, (bounds.Top + bounds.Height / 2) * scale - _navigationMarker.Height / 2);
+        page.Marker.Children.Add(_navigationMarker);
+    }
+
+    private void ClearNavigationMark()
+    {
+        _navigationFlash.Stop();
+        if (_navigationTarget is { } target) _pages[target.Page].Marker.Children.Remove(_navigationMarker);
+        _navigationTarget = null;
+        _navigationMarker = null;
     }
     private Point PagePoint(int page, Grid host, PointerRoutedEventArgs args)
     { var p = args.GetCurrentPoint(host).Position; var scale = _document!.Pages[page].Width / host.Width; return new(p.X * scale, p.Y * scale); }
     private void Press(int page, Grid host, PointerRoutedEventArgs args)
     {
-        _navigationFlash.Stop();
+        ClearNavigationMark();
         if (_document == null || !args.GetCurrentPoint(host).Properties.IsLeftButtonPressed) return;
         host.Focus(FocusState.Pointer);
         var point = PagePoint(page, host, args);
@@ -177,15 +228,11 @@ public sealed class PdfViewer : Grid
             var selection = await Task.Run(() => document.Select(page, start.Point.X, start.Point.Y, end.X, end.Y));
             if (generation != _generation || selection == null) return;
             _selection = selection; _selectionPage = page;
+            ClearNavigationMark();
             foreach (var p in _pages) p.Marker.Children.Clear();
             foreach (var rect in selection.Rectangles) AddMarker(page, rect.Left, rect.Top, rect.Width, rect.Height);
         }
         catch (ObjectDisposedException) { } catch (Exception error) { Error?.Invoke(error.Message); }
-    }
-    private void Mark(int page, double x, double y, double width, double height)
-    {
-        foreach (var p in _pages) p.Marker.Children.Clear();
-        AddMarker(page, x, y, width, height);
     }
     private void AddMarker(int page, double x, double y, double width, double height)
     {
@@ -206,6 +253,6 @@ public sealed class PdfViewer : Grid
         SourceRequested?.Invoke(_selectionPage, _selection.Left + _selection.Width / 2, _selection.Top + _selection.Height / 2); return true;
     }
     public async Task WaitForRenderAsync() { await _renderGate.WaitAsync(); _renderGate.Release(); }
-    internal bool HasNavigationMark => _navigationFlash.IsEnabled && _pages.Any(page => page.Marker.Children.Count > 0);
-    public void Close() { _navigationFlash.Stop(); _generation++; _render.Cancel(); _stack.Children.Clear(); _pages.Clear(); _renderedWidths.Clear(); var document = _document; _document = null; PageChanged?.Invoke(0, 0); if (document != null) _ = Task.Run(document.Dispose); }
+    internal bool HasNavigationMark => _navigationFlash.IsEnabled && _navigationMarker != null;
+    public void Close() { ClearNavigationMark(); _generation++; _render.Cancel(); _stack.Children.Clear(); _pages.Clear(); _renderedWidths.Clear(); var document = _document; _document = null; PageChanged?.Invoke(0, 0); if (document != null) _ = Task.Run(document.Dispose); }
 }

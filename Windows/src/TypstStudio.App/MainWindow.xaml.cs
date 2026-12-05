@@ -260,7 +260,9 @@ public sealed partial class MainWindow : Window
             if (_pdf == null || !result.Pdf.AsSpan().SequenceEqual(_pdf)) await Preview.SetDocumentAsync(result.Pdf, () => version == _revision && session == _session && source == _current);
             if (version != _revision || session != _session || source != _current) return;
             _pdf = result.Pdf;
-            Preview.GoTo(result.Points[0]); SetStatus(UiText.T("已定位到 PDF。", "Located in PDF."));
+            await Preview.GoToSourceAsync(result.Points[0], token);
+            if (token.IsCancellationRequested || version != _revision || source != _current) return;
+            SetStatus(UiText.T("已定位到 PDF。", "Located in PDF."));
         }
         catch (OperationCanceledException) { } catch (Exception error) { SetStatus(error.Message); }
     }
@@ -274,9 +276,10 @@ public sealed partial class MainWindow : Window
             SetStatus(UiText.T("正在定位源码…", "Locating source\u2026")); var point = await session.InverseAsync(page + 1, x, y, token);
             if (version != _revision || session != _session) return;
             await OpenBufferAsync(point.Path, fromNavigation: true);
-            if (version != _revision || !StringComparer.OrdinalIgnoreCase.Equals(_current?.Path, point.Path)) return;
-            var offset = SourceCoordinates.Offset(_current!.Text, point.Line, point.Column);
-            SelectSource(offset, 0); Editor.FlashNavigation();
+            if (token.IsCancellationRequested || version != _revision || !StringComparer.OrdinalIgnoreCase.Equals(_current?.Path, point.Path)) return;
+            var range = SourceCoordinates.HighlightRange(_current!.Text, point);
+            SelectSource(range.Start, 0);
+            Editor.FlashNavigation(RawOffset(range.Start), RawOffset(range.Start + range.Length));
             SetStatus(UiText.English ? $"Located in {Path.GetFileName(point.Path)}, line {point.Line + 1}. Main PDF retained." : "已定位到 " + Path.GetFileName(point.Path) + $"，行 {point.Line + 1}。主 PDF 保持不变。");
         }
         catch (OperationCanceledException) { } catch (Exception error) { SetStatus(error.Message); }
@@ -443,7 +446,7 @@ public sealed partial class MainWindow : Window
             for (var i = 0; i < 50 && _session!.Problems.Count > 0; i++) await Task.Delay(20);
             await RefreshSidebarAsync(); if (_problemList.Items.Count != 0) throw new InvalidOperationException("Fixed errors must disappear");
             SidebarPicker.SelectedIndex = 0;
-            await File.WriteAllTextAsync(report, JsonSerializer.Serialize(new { success = true, architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(), status = Status.Text, pages = point.Page, version = "0.2.3", rasterizationScale = Root.XamlRoot.RasterizationScale, uiCommands = "colored SVG decoding, folder state, entry emphasis, native badge, theme switching, line spacing, word count, timed bidirectional navigation feedback, explicit current-file compile, stable entry on browse/inverse, failed compile preserves PDF, rapid target changes, find/replace undo, format undo, sidebar restore, zoom/page jump" }));
+            await File.WriteAllTextAsync(report, JsonSerializer.Serialize(new { success = true, architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(), status = Status.Text, pages = point.Page, version = "0.2.4", rasterizationScale = Root.XamlRoot.RasterizationScale, uiCommands = "colored SVG decoding, folder state, entry emphasis, native badge, theme switching, line spacing, word count, timed bidirectional navigation feedback, explicit current-file compile, stable entry on browse/inverse, failed compile preserves PDF, rapid target changes, find/replace undo, format undo, sidebar restore, zoom/page jump" }));
         }
         catch (Exception error) { await File.WriteAllTextAsync(report, JsonSerializer.Serialize(new { success = false, error = error.ToString() })); }
         if (_args.Contains("--smoke-exit")) { _closing = true; await DisposeProjectAsync(); Close(); }

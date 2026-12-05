@@ -339,6 +339,16 @@ struct OutlineItem: Identifiable { let id: Int; let title: String }
         let selected = (editor.string as NSString).substring(with: range)
         insert(prefix + (selected.isEmpty ? "text" : selected) + suffix)
     }
+    func insertInlineFraction() {
+        guard let editor else { return }
+        let range = editor.selectedRange()
+        let selected = (editor.string as NSString).substring(with: range)
+        let numerator = selected.isEmpty ? "a" : selected
+        let prefix = #"#text(top-edge: "bounds", bottom-edge: "bounds")[$display("#
+        insert(prefix + "(" + numerator + ")/(b))$]")
+        editor.setSelectedRange(NSRange(location: range.location + prefix.utf16.count + 1,
+                                        length: numerator.utf16.count))
+    }
     func insert(_ s: String) { editor?.window?.makeFirstResponder(editor); editor?.insertText(s, replacementRange: editor?.selectedRange() ?? NSRange(location: 0, length: 0)) }
     func goToLine(_ n: Int) { jumpLine = n }
     func popOut() {
@@ -381,8 +391,10 @@ struct OutlineItem: Identifiable { let id: Int; let title: String }
                 guard let position = positions.min(by: { abs($0.page - 1 - currentPage) < abs($1.page - 1 - currentPage) }), let page = document.page(at: position.page - 1) else { return }
                 let bounds = page.bounds(for: .mediaBox)
                 let point = CGPoint(x: bounds.minX + position.x, y: bounds.maxY - position.y)
-                self.preview?.go(to: CGRect(x: point.x - 12, y: point.y - 12, width: 24, height: 24), on: page)
-                (self.preview as? StudioPDFView)?.highlightSourcePoint(point, on: page)
+                if let view = self.preview as? StudioPDFView {
+                    if quiet { view.go(to: CGRect(x: point.x - 12, y: point.y - 12, width: 24, height: 24), on: page) }
+                    else { view.highlightSourcePoint(point, on: page) }
+                }
                 self.navigationStatus = "PDF location found"
             }
         }

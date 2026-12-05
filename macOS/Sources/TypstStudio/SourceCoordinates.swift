@@ -19,4 +19,10 @@ enum SourceCoordinates {
         guard let a = offset(start), let b = offset(end), b >= a else { return nil }
         return NSRange(location: a, length: b - a)
     }
+    static func highlightRange(in text: String, mapped range: NSRange) -> NSRange {
+        let ns = text as NSString
+        if range.length > 0 { return ns.rangeOfComposedCharacterSequences(for: range) }
+        guard range.location < ns.length, ns.character(at: range.location) != 10 else { return range }
+        return ns.rangeOfComposedCharacterSequence(at: range.location)
+    }
 }

@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace TypstStudio.Core;
 public record PdfPoint(int Page, double X, double Y);
-public record SourcePoint(string Path, int Line, int Column);
+public record SourcePoint(string Path, int Line, int Column, (int Line, int Column)? End = null);
 public sealed class TinymistSession : IAsyncDisposable
 {
     private readonly LspConnection _lsp;
@@ -145,7 +145,13 @@ public sealed class TinymistSession : IAsyncDisposable
         {
             var path = p.GetProperty("filepath").GetString();
             if (string.IsNullOrEmpty(path) || p.GetProperty("start").ValueKind != JsonValueKind.Array) _inverse?.TrySetException(new InvalidOperationException("此位置没有源码映射。请点击可见文字或公式。"));
-            else _inverse?.TrySetResult(new(path, p.GetProperty("start")[0].GetInt32(), p.GetProperty("start")[1].GetInt32()));
+            else
+            {
+                var start = p.GetProperty("start");
+                (int Line, int Column)? end = p.TryGetProperty("end", out var value) && value.ValueKind == JsonValueKind.Array
+                    ? (value[0].GetInt32(), value[1].GetInt32()) : null;
+                _inverse?.TrySetResult(new(path, start[0].GetInt32(), start[1].GetInt32(), end));
+            }
         }
         else if (method == "textDocument/publishDiagnostics")
         {

@@ -74,6 +74,18 @@ public sealed partial class MainWindow
         if (text == replacement) { FindResult.Text = T("没有需要替换的内容", "Nothing to replace"); return; }
         var caret = Editor.SelectionStart; Editor.ReplaceDocumentAsEdit(replacement, caret); FindResult.Text = T("已全部替换，可撤销", "Replaced all; undo is available");
     }
+    private void InsertInlineFraction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current == null || _opening) return;
+        const string prefix = "#text(top-edge: \"bounds\", bottom-edge: \"bounds\")[$display(";
+        var start = Editor.SelectionStart;
+        var numerator = Editor.SelectedText;
+        if (numerator.Length == 0) numerator = "a";
+        Editor.SelectedText = prefix + "(" + numerator + ")/(b))$]";
+        Editor.Select(start + prefix.Length + 1, numerator.Length);
+        Editor.Focus(FocusState.Programmatic);
+    }
+
     private void WrapSelection(string prefix, string suffix)
     {
         var text = Editor.SelectedText;

@@ -4,6 +4,30 @@ import AppKit
 final class CodeTextView: NSTextView {
     var navigateToPDF: (() -> Void)?
     var navigationTitle = "Show in PDF"
+    private var navigationRange: NSRange?
+    private var clearNavigationWork: DispatchWorkItem?
+
+    func flashNavigation(_ range: NSRange) {
+        clearNavigation()
+        guard range.length > 0, let layoutManager else { return }
+        navigationRange = range
+        layoutManager.addTemporaryAttribute(.backgroundColor,
+            value: NSColor.systemYellow.withAlphaComponent(0.55), forCharacterRange: range)
+        showFindIndicator(for: range)
+        let work = DispatchWorkItem { [weak self] in self?.clearNavigation() }
+        clearNavigationWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    func clearNavigation() {
+        clearNavigationWork?.cancel()
+        clearNavigationWork = nil
+        if let navigationRange, NSMaxRange(navigationRange) <= (string as NSString).length {
+            layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: navigationRange)
+        }
+        navigationRange = nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
         if event.modifierFlags.contains(.command) { navigateToPDF?() }
@@ -82,18 +106,20 @@ struct SourceEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
-        guard let text = scroll.documentView as? NSTextView else { return }
-        (text as? CodeTextView)?.navigationTitle = model.tr("Show in PDF")
+        guard let text = scroll.documentView as? CodeTextView else { return }
+        text.navigationTitle = model.tr("Show in PDF")
         var refresh = false
         if text.string != model.text {
-            text.string = model.text; refresh = true
+            text.clearNavigation(); text.string = model.text; refresh = true
         }
         if text.font?.pointSize != CGFloat(model.fontSize) { text.font = .monospacedSystemFont(ofSize: model.fontSize, weight: .regular); refresh = true }
         if context.coordinator.lastDiagnostic != model.diagnostics { refresh = true; context.coordinator.lastDiagnostic = model.diagnostics }
         text.isContinuousSpellCheckingEnabled = model.spellCheck
         if refresh { context.coordinator.highlight(text) }
         if let target = model.jumpRange, NSMaxRange(target) <= (text.string as NSString).length {
-            text.setSelectedRange(target); text.scrollRangeToVisible(target); text.showFindIndicator(for: target)
+            let highlight = SourceCoordinates.highlightRange(in: text.string, mapped: target)
+            text.setSelectedRange(NSRange(location: target.location, length: 0))
+            text.scrollRangeToVisible(highlight); text.flashNavigation(highlight)
             text.window?.makeFirstResponder(text)
             DispatchQueue.main.async { if model.jumpRange == target { model.jumpRange = nil } }
         } else if let target = model.jumpLine {
@@ -108,6 +134,11 @@ struct SourceEditor: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         let model: StudioModel; var updating = false; var lastDiagnostic = ""
         init(_ model: StudioModel) { self.model = model }
+        func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange,
+                      replacementString: String?) -> Bool {
+            (textView as? CodeTextView)?.clearNavigation()
+            return true
+        }
         func textDidChange(_ notification: Notification) {
             guard !updating, let text = notification.object as? NSTextView else { return }
             model.changed(text.string); highlight(text); text.enclosingScrollView?.verticalRulerView?.needsDisplay = true

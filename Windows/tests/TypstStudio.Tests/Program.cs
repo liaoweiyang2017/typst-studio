@@ -30,6 +30,9 @@ try
     Check(!ProjectFiles.Inside(root, Path.Combine(root, "..", "outside.typ")), "Root boundary");
     var unicode = "🙂e\u0301中文 alpha"; var start = unicode.IndexOf("alpha", StringComparison.Ordinal); var position = SourceCoordinates.Position(unicode, start);
     Check(SourceCoordinates.Offset(unicode, position.Line, position.Column) == start, "Unicode scalar/UTF16 roundtrip");
+    Check(SourceCoordinates.HighlightRange(unicode, new("", 0, 0)) == (0, 2), "Surrogate pair highlight");
+    Check(SourceCoordinates.HighlightRange(unicode, new("", 0, 2)) == (2, 2), "Combining mark highlights its full grapheme");
+    Check(SourceCoordinates.HighlightRange(unicode, new("", 0, 3, (0, 5))) == (4, 2), "Mapped Chinese span");
     Console.WriteLine("PASS: project discovery, Unicode coordinates, atomic save, CRLF and conflict preservation");
     var search = await ProjectSearch.FindAsync([child], new Dictionary<string, string> { [child] = "中文\nUNSAVED needle" }, "needle", false, CancellationToken.None);
     Check(search.Count == 1 && search[0].Line == 1 && search[0].Offset == 11, "Search unsaved Unicode source with exact UTF16 offset");
@@ -74,6 +77,11 @@ try
     var source = await engine.InverseAsync(2, target.X + .5, target.Y - 1, CancellationToken.None);
     Check(source.Path.Equals(child, StringComparison.OrdinalIgnoreCase), "Inverse file");
     Check(SourceCoordinates.Offset(childText, source.Line, source.Column) == childText.IndexOf("alpha", StringComparison.Ordinal), "Inverse exact token");
+    using (var document = new PdfDocument(childMap.Pdf))
+    {
+        Check(document.GlyphBounds(1, target.X, target.Y, CancellationToken.None) is { Width: > 0, Height: > 0 }, "Mapped formula glyph bounds");
+        Check(document.GlyphBounds(1, 0, 0, CancellationToken.None) == null, "Blank PDF point has no glyph");
+    }
     using (var document = new PdfDocument(childMap.Pdf)) Check(!string.IsNullOrWhiteSpace(document.Select(1, target.X + 1, target.Y - 3, target.X + 3, target.Y - 3)?.Text), "PDF text hit/selection");
     var rotatedPosition = SourceCoordinates.Position(childText, childText.IndexOf("beta", StringComparison.Ordinal));
     var rotated = (await engine.ForwardAsync(child, rotatedPosition.Line, rotatedPosition.Column, CancellationToken.None)).Points.First();

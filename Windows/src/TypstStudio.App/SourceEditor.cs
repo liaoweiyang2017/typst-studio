@@ -13,7 +13,7 @@ public sealed partial class SourceEditor : UserControl
     private Editor Native => _view.Editor;
     private readonly DispatcherTimer _highlight = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly DispatcherTimer _navigationFlash = new() { Interval = TimeSpan.FromSeconds(3) };
-    private long _navigationPosition = -1;
+    private const int NavigationIndicator = 20;
     private string _text = "";
     private bool _ready, _readOnly = true, _numbers = true, _wrap = true;
     public event EventHandler<RoutedEventArgs>? TextChanged;
@@ -45,20 +45,23 @@ public sealed partial class SourceEditor : UserControl
     public bool ShowLineNumbers { get => _numbers; set { _numbers = value; ApplyStyle(); } }
     public bool WordWrap { get => _wrap; set { _wrap = value; ApplyStyle(); } }
     public void Select(int start, int length) { if (_ready) { Native.SetSel(Bytes(start), Bytes(start + length)); Native.ScrollCaret(); } }
-    public void FlashNavigation()
+    public void FlashNavigation(int start, int end)
     {
-        _navigationPosition = Native.CurrentPos; _navigationFlash.Stop(); _navigationFlash.Start();
-        DispatcherQueue.TryEnqueue(UpdateNavigationMark);
+        ClearNavigationMark();
+        if (end <= start) return;
+        var offset = Bytes(start);
+        Native.IndicatorCurrent = NavigationIndicator;
+        Native.IndicatorFillRange(offset, Encoding.UTF8.GetByteCount(_text.AsSpan(start, end - start)));
+        _navigationFlash.Start();
     }
-    private void ClearNavigationMark() { _navigationFlash.Stop(); _navigationPosition = -1; NavigationHighlight.Visibility = Visibility.Collapsed; }
-    private void UpdateNavigationMark()
+    private void ClearNavigationMark()
     {
-        if (_navigationPosition < 0) return;
-        var y = Native.PointYFromPosition(_navigationPosition) / XamlRoot.RasterizationScale;
-        NavigationHighlight.Visibility = y >= 0 && y < ActualHeight ? Visibility.Visible : Visibility.Collapsed;
-        NavigationHighlight.Margin = new Thickness(0, Math.Max(0, y), 0, 0); NavigationHighlight.Height = LineHeight;
+        if (!_navigationFlash.IsEnabled) return;
+        _navigationFlash.Stop();
+        Native.IndicatorCurrent = NavigationIndicator;
+        Native.IndicatorClearRange(0, Native.TextLength);
     }
-    internal bool HasNavigationMark => _navigationFlash.IsEnabled && NavigationHighlight.Visibility == Visibility.Visible;
+    internal bool HasNavigationMark => _navigationFlash.IsEnabled;
     public void ClearUndoRedoHistory() { if (_ready) Native.EmptyUndoBuffer(); }
     public void Undo() { if (_ready) Native.Undo(); }
     public void Redo() { if (_ready) Native.Redo(); }
@@ -91,11 +94,15 @@ public sealed partial class SourceEditor : UserControl
         Native.CaretFore = Color(fg); Native.SetSelBack(true, Color(Ui.OpaqueColor(this, "AccentFillColorDefaultBrush", bg))); Native.SetMarginWidthN(0, _numbers ? (int)(Ui.D("EditorGutterWidth") * (XamlRoot?.RasterizationScale ?? 1)) : 0); Native.WrapMode = _wrap ? Wrap.Word : Wrap.None; Native.HScrollBar = !_wrap;
         Native.CaretLineVisible = true; Native.CaretLineBack = Color(Ui.OpaqueColor(this, "SubtleFillColorSecondaryBrush", bg));
         ActiveLineNumberHost.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(bg); ActiveLineNumber.FontSize = FontSize;
+        Native.IndicSetStyle(NavigationIndicator, IndicatorStyle.RoundBox);
+        Native.IndicSetFore(NavigationIndicator, Color(Ui.OpaqueColor(this, "AccentFillColorDefaultBrush", bg)));
+        Native.IndicSetAlpha(NavigationIndicator, (Alpha)75);
+        Native.IndicSetOutlineAlpha(NavigationIndicator, Alpha.Opaque);
+        Native.IndicSetUnder(NavigationIndicator, true);
         Highlight(); UpdateActiveLine();
     }
     private void UpdateActiveLine()
     {
-        UpdateNavigationMark();
         if (!_ready || !_numbers) { ActiveLineNumberHost.Visibility = Visibility.Collapsed; return; }
         var line = Native.LineFromPosition(Native.CurrentPos); var scale = XamlRoot?.RasterizationScale ?? 1;
         var y = Native.PointYFromPosition(Native.PositionFromLine(line)) / scale;

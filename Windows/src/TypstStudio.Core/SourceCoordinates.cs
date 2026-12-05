@@ -9,6 +9,27 @@ public static class SourceCoordinates
         var start = prefix.LastIndexOf('\n') + 1;
         return (prefix.Count(c => c == '\n'), prefix[start..].EnumerateRunes().Count());
     }
+    public static (int Start, int Length) HighlightRange(string text, SourcePoint point)
+    {
+        var start = Offset(text, point.Line, point.Column);
+        var end = point.End is { } location ? Offset(text, location.Line, location.Column) : start;
+        if (start == text.Length || text[start] == '\n') return (start, Math.Max(0, end - start));
+
+        // The helper counts scalars. Snap both ends to the editor's visible graphemes.
+        var lineStart = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
+        var index = lineStart;
+        while (index < start)
+        {
+            var next = index + System.Globalization.StringInfo.GetNextTextElementLength(text.AsSpan(index));
+            if (next > start) break;
+            index = next;
+        }
+        var finish = index;
+        do { finish += System.Globalization.StringInfo.GetNextTextElementLength(text.AsSpan(finish)); }
+        while (finish < end);
+        return (index, finish - index);
+    }
+
     public static int Offset(string text, int line, int column)
     {
         if (line < 0 || column < 0) throw new ArgumentOutOfRangeException();

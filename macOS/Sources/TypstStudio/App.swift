@@ -42,6 +42,7 @@ import PDFKit
                 Button(model.tr("Show in PDF")) { model.jumpToPDF() }.keyboardShortcut("j", modifiers: [.command, .shift])
                 Button(model.tr("Show in Source")) { model.jumpFromSelectedPDF() }.keyboardShortcut("j", modifiers: [.command, .option])
                 Button(model.tr("Compile")) { model.compile() }.keyboardShortcut("b")
+                Button(model.tr("Insert Large Inline Fraction")) { model.insertInlineFraction() }.disabled(model.editor == nil)
                 Button(model.tr("Symbols")) { model.showSymbols = true }.keyboardShortcut("m", modifiers: [.command, .shift])
                 Button(model.tr("Pop Out Preview")) { model.popOut() }
                 Toggle(model.tr("Follow Cursor (Source Map)"), isOn: $model.followCursor)

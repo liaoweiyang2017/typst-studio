@@ -15,6 +15,9 @@ import PDFKit
     }
     @MainActor static func main() async throws {
         let unicode = "🙂e\u{301}中文 alpha"
+        precondition(SourceCoordinates.highlightRange(in: unicode, mapped: NSRange(location: 0, length: 0)) == NSRange(location: 0, length: 2))
+        precondition(SourceCoordinates.highlightRange(in: unicode, mapped: NSRange(location: 3, length: 0)) == NSRange(location: 2, length: 2))
+        precondition(SourceCoordinates.highlightRange(in: unicode, mapped: NSRange(location: 4, length: 2)) == NSRange(location: 4, length: 2))
         let alphaOffset = (unicode as NSString).range(of: "alpha").location
         let unicodePosition = SourceCoordinates.position(in: unicode, utf16Offset: alphaOffset)
         precondition(SourceCoordinates.range(in: unicode, start: [0, unicodePosition.column], end: [0, unicodePosition.column])?.location == alphaOffset)

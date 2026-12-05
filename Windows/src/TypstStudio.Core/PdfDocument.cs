@@ -83,6 +83,30 @@ public sealed class PdfDocument : IDisposable
             finally { Native.FPDF_ClosePage(page); Native.FPDFBitmap_Destroy(bitmap); pinned.Free(); }
         }
     }
+    public SelectionRect? GlyphBounds(int index, double x, double y, CancellationToken token)
+    {
+        lock (Gate)
+        {
+            token.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(_document == 0, this);
+            var page = Native.FPDF_LoadPage(_document, index);
+            var text = Native.FPDFText_LoadPage(page);
+            try
+            {
+                var height = Pages[index].Height;
+                var hit = Native.FPDFText_GetCharIndexAtPos(text, x + 0.25, height - y + 2, 1, 2);
+                if (hit < 0 || Native.FPDFText_GetCharBox(text, hit, out var left, out var right,
+                    out var bottom, out var top) == 0 || right <= left || top <= bottom) return null;
+                return new(left, height - top, right - left, top - bottom);
+            }
+            finally
+            {
+                Native.FPDFText_ClosePage(text);
+                Native.FPDF_ClosePage(page);
+            }
+        }
+    }
+
     public PdfTextSelection? Select(int index, double x1, double y1, double x2, double y2)
     {
         lock (Gate)

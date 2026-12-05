@@ -23,6 +23,7 @@ enum StudioLanguage {
         "Preview entry": "预览主文档",
 
         "Select text and use Show in PDF (⇧⌘J) or Show in Source (⌥⌘J). You can also ⌘-click a text line. Text matching cannot precisely locate formulas or generated content.": "选择文字后使用“在 PDF 中定位”（⇧⌘J）或“在源码中定位”（⌥⌘J），也可按住 ⌘ 点击文本行。文本匹配不能精确定位公式或自动生成的内容。",
+        "Insert Large Inline Fraction": "插入大号行内分数",
         "Show in PDF": "在 PDF 中定位",
         "Show in Source": "在源码中定位",
         "Compile the document before navigating.": "请先编译文档，再进行定位。",

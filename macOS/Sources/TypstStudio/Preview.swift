@@ -28,6 +28,9 @@ struct PreviewPosition {
     let scale: CGFloat
     let fitsWidth: Bool
 }
+private final class PDFNavigationMarker: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
 final class StudioPDFView: PDFView {
     private var renderingPreference = "Automatic"
     private var darkRenderingPreference = "Night"
@@ -73,6 +76,7 @@ final class StudioPDFView: PDFView {
     override func layout() {
         super.layout()
         if fitsWidth && abs(bounds.width - lastWidth) > 0.5 { fitWidth() }
+        positionSourceMarker()
     }
     func fitWidth() {
         guard !fitting, bounds.width > 20, let page = currentPage ?? document?.page(at: 0) else { return }
@@ -90,14 +94,57 @@ final class StudioPDFView: PDFView {
         clickedPosition?(page, CGPoint(x: rect.minX + min(2, rect.width / 2), y: rect.midY))
     }
     private var sourceMarker: NSView?
+    private var sourceTarget: (page: PDFPage, bounds: CGRect)?
+    private var clearMarkerWork: DispatchWorkItem?
+    private var scrollObserver: NSObjectProtocol?
+
     func highlightSourcePoint(_ point: CGPoint, on page: PDFPage) {
+        clearSourceMarker()
+        let marker = PDFNavigationMarker()
+        marker.wantsLayer = true
+        marker.layer?.borderWidth = 2
+        marker.layer?.cornerRadius = 4
+        // The inverse PDF filter also inverts an overlay hosted in the viewport.
+        let color: NSColor = appliedRenderingStyle == .night ? .systemBlue : .systemOrange
+        marker.layer?.borderColor = color.cgColor
+        marker.layer?.backgroundColor = color.withAlphaComponent(0.35).cgColor
+        let hit = page.characterIndex(at: CGPoint(x: point.x + 0.25, y: point.y + 2))
+        let glyph = hit >= 0 ? page.characterBounds(at: hit) : .null
+        let bounds = glyph.isEmpty ? CGRect(x: point.x - 3, y: point.y - 2, width: 6, height: 9) : glyph
+        sourceTarget = (page, bounds)
+        sourceMarker = marker
+        addSubview(marker)
+        if let clip = documentView?.enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            scrollObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.positionSourceMarker() }
+            }
+        }
+        go(to: bounds.insetBy(dx: -8, dy: -8), on: page)
+        positionSourceMarker()
+        let work = DispatchWorkItem { [weak self] in self?.clearSourceMarker() }
+        clearMarkerWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    func clearSourceMarker() {
+        clearMarkerWork?.cancel()
+        clearMarkerWork = nil
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        scrollObserver = nil
         sourceMarker?.removeFromSuperview()
-        let target = convert(point, from: page)
-        let marker = NSView(frame: CGRect(x: target.x - 10, y: target.y - 10, width: 20, height: 20))
-        marker.wantsLayer = true; marker.layer?.borderColor = NSColor.systemBlue.cgColor
-        marker.layer?.borderWidth = 2; marker.layer?.cornerRadius = 10
-        addSubview(marker); sourceMarker = marker
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak marker] in marker?.removeFromSuperview() }
+        sourceMarker = nil
+        sourceTarget = nil
+    }
+
+    private func positionSourceMarker() {
+        guard let sourceTarget else { return }
+        let rect = convert(sourceTarget.bounds, from: sourceTarget.page)
+        let width = max(9, rect.width + 4), height = max(13, rect.height + 4)
+        sourceMarker?.frame = CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2,
+                                     width: width, height: height)
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
@@ -147,6 +194,7 @@ struct PDFCanvas: NSViewRepresentable {
         if let previousKey = view.documentKey, let position = view.readingPosition() {
             model.rememberPreview(position, for: previousKey)
         }
+        view.clearSourceMarker()
         let saved = model.previewPosition(for: key)
         view.documentKey = key; view.document = model.pdf
         view.restore(saved)
